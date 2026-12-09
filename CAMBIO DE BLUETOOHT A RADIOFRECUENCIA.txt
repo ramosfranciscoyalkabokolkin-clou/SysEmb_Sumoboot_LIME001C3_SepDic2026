@@ -1,0 +1,140 @@
+/*
+ * Transmisor RF 433 MHz (FS1000A) - Control continuo por Serial de Arduino
+ * Teclas reconocidas:
+ *   W / Flecha Arriba    -> Adelante ('W')
+ *   S / Flecha Abajo     -> Atrás ('S')
+ *   A / Flecha Izquierda -> Izquierda ('A')
+ *   D / Flecha Derecha   -> Derecha ('D')
+ *   X / Espacio          -> Frenar ('X')
+ *
+ * Conexión FS1000A: DATA -> D12 | VCC -> 5V | GND -> GND
+ */
+
+#include <Arduino.h>
+#include <ctype.h>
+
+const uint8_t  PIN_TX      = 12;
+const uint16_t HALF_BIT_US = 500;
+const uint8_t  SYNC_BYTE   = 0xA5;
+
+// 0 = Modo Monitor Serie Arduino (mantiene la tecla activa hasta enviar 'X' o Espacio)
+// 1 = Modo Terminal en tiempo real (frena automáticamente al soltar la tecla)
+#define MODO_AUTO_FRENO 0
+const uint32_t TIMEOUT_SERIAL_MS = 600; // >500 ms para soportar la repetición de teclado de Windows
+
+char comandoActual = 'X';
+char ultimoComandoMostrado = '\0';
+uint32_t ultimaRxSerial = 0;
+uint8_t estadoEscape = 0;
+
+void enviarBitManchester(uint8_t bitVal) {
+  if (bitVal) {
+    digitalWrite(PIN_TX, LOW);
+    delayMicroseconds(HALF_BIT_US);
+    digitalWrite(PIN_TX, HIGH);
+    delayMicroseconds(HALF_BIT_US);
+  } else {
+    digitalWrite(PIN_TX, HIGH);
+    delayMicroseconds(HALF_BIT_US);
+    digitalWrite(PIN_TX, LOW);
+    delayMicroseconds(HALF_BIT_US);
+  }
+}
+
+void enviarByteManchester(uint8_t dato) {
+  for (int8_t i = 7; i >= 0; i--) {
+    enviarBitManchester((dato >> i) & 0x01);
+  }
+}
+
+void transmitirPaquete(uint8_t cmd) {
+  uint8_t checksum = SYNC_BYTE ^ cmd;
+
+  for (uint8_t i = 0; i < 12; i++) {
+    enviarBitManchester(1);
+  }
+
+  digitalWrite(PIN_TX, HIGH);
+  delayMicroseconds(HALF_BIT_US);
+
+  enviarByteManchester(SYNC_BYTE);
+  enviarByteManchester(cmd);
+  enviarByteManchester(checksum);
+
+  digitalWrite(PIN_TX, LOW);
+}
+
+void reportarComando(char cmd) {
+  if (cmd == ultimoComandoMostrado) return;
+  ultimoComandoMostrado = cmd;
+
+  Serial.print(F("Tecla reconocida -> Comando RF: "));
+  Serial.print(cmd);
+  switch (cmd) {
+    case 'W': Serial.println(F(" (Adelante)"));  break;
+    case 'S': Serial.println(F(" (Atras)"));     break;
+    case 'A': Serial.println(F(" (Izquierda)")); break;
+    case 'D': Serial.println(F(" (Derecha)"));   break;
+    default:  Serial.println(F(" (Freno)"));     break;
+  }
+}
+
+void leerTecladoSerial() {
+  while (Serial.available() > 0) {
+    uint8_t b = (uint8_t)Serial.read();
+
+    // Ignorar saltos de línea (\r y \n) que envía el Monitor Serie al presionar Enter
+    if (b == '\r' || b == '\n') {
+      continue;
+    }
+
+    if (estadoEscape == 0) {
+      if (b == 0x1B) {
+        estadoEscape = 1;
+      } else {
+        char c = (char)toupper(b);
+        if (c == 'W' || c == 'S' || c == 'A' || c == 'D' || c == 'X') {
+          comandoActual = c;
+          ultimaRxSerial = millis();
+        } else if (c == ' ') {
+          comandoActual = 'X';
+          ultimaRxSerial = millis();
+        }
+      }
+    } else if (estadoEscape == 1) {
+      estadoEscape = (b == 0x5B) ? 2 : 0;
+    } else {
+      estadoEscape = 0;
+      if      (b == 'A') { comandoActual = 'W'; ultimaRxSerial = millis(); }
+      else if (b == 'B') { comandoActual = 'S'; ultimaRxSerial = millis(); }
+      else if (b == 'D') { comandoActual = 'A'; ultimaRxSerial = millis(); }
+      else if (b == 'C') { comandoActual = 'D'; ultimaRxSerial = millis(); }
+    }
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(PIN_TX, OUTPUT);
+  digitalWrite(PIN_TX, LOW);
+
+  Serial.println(F("=== Transmisor RF Serial Listo (115200 baudios) ==="));
+  Serial.println(F("Envia W/A/S/D o Flechas para mover, X o Espacio para frenar."));
+}
+
+void loop() {
+  // 1. Revisar continuamente el buffer Serial sin bloqueos
+  leerTecladoSerial();
+
+#if MODO_AUTO_FRENO
+  if (comandoActual != 'X' && (millis() - ultimaRxSerial) > TIMEOUT_SERIAL_MS) {
+    comandoActual = 'X';
+  }
+#endif
+
+  // 2. Confirmar en el Monitor Serie cada cambio de tecla reconocida
+  reportarComando(comandoActual);
+
+  // 3. Transmitir el comando activo por RF
+  transmitirPaquete((uint8_t)comandoActual);
+}
