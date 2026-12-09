@@ -1,29 +1,25 @@
 
-/*
- * PROYECTO: MINI ROBOT SUMO
- * Equipo: Yalkab, Emiliano y Ulises
- *
- * Microcontrolador: ESP32-C3 Super Mini
- * Driver de motores: MX1508
- * Comunicación: Bluetooth BLE mediante Dabble
- *
- * Pines:
- * IN1 = GPIO 2
- * IN2 = GPIO 1
- * IN3 = GPIO 4
- * IN4 = GPIO 3
- */
-
 #define CUSTOM_SETTINGS
 #define INCLUDE_GAMEPAD_MODULE
-
 #include <DabbleESP32.h>
 
-// Configuracion de pines del driver MX1508
+// Pines del driver MX1508
 const int IN1 = 2;
 const int IN2 = 1;
 const int IN3 = 4;
 const int IN4 = 3;
+
+// Estados del robot
+enum Movimiento {
+  DETENIDO,
+  ADELANTE,
+  ATRAS,
+  IZQUIERDA,
+  DERECHA
+};
+
+Movimiento movimientoActual = DETENIDO;
+Movimiento movimientoAnterior = DETENIDO;
 
 // Detener motores
 void detenerMotores() {
@@ -33,70 +29,116 @@ void detenerMotores() {
   digitalWrite(IN4, LOW);
 }
 
-// Movimiento hacia adelante
-void moverAdelante() {
-  digitalWrite(IN1, LOW);
-  digitalWrite(IN2, HIGH);
-  digitalWrite(IN3, HIGH);
-  digitalWrite(IN4, LOW);
+// Aplicar movimiento seleccionado
+void controlarMotores(Movimiento movimiento) {
+
+  switch (movimiento) {
+
+    case ADELANTE:
+      digitalWrite(IN1, LOW);
+      digitalWrite(IN2, HIGH);
+      digitalWrite(IN3, HIGH);
+      digitalWrite(IN4, LOW);
+      break;
+
+    case ATRAS:
+      digitalWrite(IN1, HIGH);
+      digitalWrite(IN2, LOW);
+      digitalWrite(IN3, LOW);
+      digitalWrite(IN4, HIGH);
+      break;
+
+    case IZQUIERDA:
+      digitalWrite(IN1, LOW);
+      digitalWrite(IN2, HIGH);
+      digitalWrite(IN3, LOW);
+      digitalWrite(IN4, HIGH);
+      break;
+
+    case DERECHA:
+      digitalWrite(IN1, HIGH);
+      digitalWrite(IN2, LOW);
+      digitalWrite(IN3, HIGH);
+      digitalWrite(IN4, LOW);
+      break;
+
+    case DETENIDO:
+    default:
+      detenerMotores();
+      break;
+  }
 }
 
-// Movimiento hacia atras
-void moverAtras() {
-  digitalWrite(IN1, HIGH);
-  digitalWrite(IN2, LOW);
-  digitalWrite(IN3, LOW);
-  digitalWrite(IN4, HIGH);
-}
+// Mostrar cambios de estado
+void registrarMovimiento(Movimiento movimiento) {
 
-// Giro hacia la izquierda
-void girarIzquierda() {
-  digitalWrite(IN1, LOW);
-  digitalWrite(IN2, HIGH);
-  digitalWrite(IN3, LOW);
-  digitalWrite(IN4, HIGH);
-}
+  if (movimiento != movimientoAnterior) {
 
-// Giro hacia la derecha
-void girarDerecha() {
-  digitalWrite(IN1, HIGH);
-  digitalWrite(IN2, LOW);
-  digitalWrite(IN3, HIGH);
-  digitalWrite(IN4, LOW);
+    switch (movimiento) {
+      case ADELANTE:
+        Serial.println("Robot: AVANZANDO");
+        break;
+
+      case ATRAS:
+        Serial.println("Robot: RETROCEDIENDO");
+        break;
+
+      case IZQUIERDA:
+        Serial.println("Robot: GIRANDO A LA IZQUIERDA");
+        break;
+
+      case DERECHA:
+        Serial.println("Robot: GIRANDO A LA DERECHA");
+        break;
+
+      case DETENIDO:
+      default:
+        Serial.println("Robot: DETENIDO");
+        break;
+    }
+
+    movimientoAnterior = movimiento;
+  }
 }
 
 void setup() {
+
   Serial.begin(115200);
 
-  // Configuracion de salidas
   pinMode(IN1, OUTPUT);
   pinMode(IN2, OUTPUT);
   pinMode(IN3, OUTPUT);
   pinMode(IN4, OUTPUT);
 
-  // Estado inicial seguro
   detenerMotores();
 
-  // Inicializacion de Dabble
   Dabble.begin("Sumobot_C3");
+
+  Serial.println("Sistema de control iniciado");
+  Serial.println("Esperando conexion BLE...");
 }
 
 void loop() {
+
   Dabble.processInput();
 
+  // Selección del movimiento
   if (GamePad.isUpPressed()) {
-    moverAdelante();
+    movimientoActual = ADELANTE;
   }
   else if (GamePad.isDownPressed()) {
-    moverAtras();
+    movimientoActual = ATRAS;
   }
   else if (GamePad.isLeftPressed()) {
-    girarIzquierda();
+    movimientoActual = IZQUIERDA;
   }
   else if (GamePad.isRightPressed()) {
-    girarDerecha();
+    movimientoActual = DERECHA;
   }
   else {
-    detenerMotores();
+    movimientoActual = DETENIDO;
   }
+
+  controlarMotores(movimientoActual);
+  registrarMovimiento(movimientoActual);
 }
